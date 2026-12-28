@@ -1,0 +1,12 @@
+*.fpk
+__pycache__/
+/backend/vendor/
+/app/bin/
+/ICON.PNG
+/ICON_256.PNG
+/app/ui/images/icon_64.png
+/app/ui/images/icon_256.png
+/app/ui/console/vendor/vue.runtime.global.prod.js
+/app/ui/console/vendor/xterm.js
+/app/ui/console/vendor/xterm.css
+/app/ui/console/vendor/addon-fit.js

@@ -29,14 +29,18 @@ fnOS 桌面 → /app/codex-nas → app.sock → Go 控制台
 
 ## 构建与测试
 
+在 Linux x86_64 上准备 Git、Python 3.9+（仅标准库）、Go 1.23+ 和 [fnpack 1.3.3](https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64)，将工具放入 `PATH`。首次克隆后，**先运行 `python3 prepare.py`**，再测试或打包。
+
 ```sh
-# Go 1.23+ 与 fnpack 1.3.3，源码自带 Go 与浏览器依赖
-./build.sh --nosign
-# 使用已导入的飞牛开发者证书时：
-./build.sh
-# 本地单测（Linux，含 PTY）：
-(cd backend && CGO_ENABLED=0 go test -mod=vendor -v)
-# 可选：设置 TEST_CODEX_ARCHIVE=/绝对路径/codex-0.180.0-linux-x64.tgz 验证官方归档
+git clone https://github.com/JaxSupero/codex-fnos.git
+cd codex-fnos
+python3 prepare.py
+(cd backend && CGO_ENABLED=0 go test -trimpath -mod=vendor -v)
+sh build.sh --nosign
 ```
 
-调用方可用 `GO` 和 `FNPACK` 指定工具路径。Codex 为 OpenAI 软件；本项目与 OpenAI 或飞牛官方无隶属关系。开源许可见 `LICENSE`、`app/licenses/` 及 `app/ui/console/vendor/`。
+`prepare.py` 从 `registry.npmjs.org` 和 `codeload.github.com` 下载固定版本的 Vue、xterm.js、Fit 插件及 Go 依赖，校验归档摘要后写入项目，同时生成图标、补齐目录并恢复 `cmd/` 脚本执行权限。准备完成后测试与构建不需要再次下载这些依赖。可选：测试前设置并导出 `TEST_CODEX_ARCHIVE=/绝对路径/codex-0.180.0-linux-x64.tgz`，额外验证官方 CLI 归档。
+
+`sh build.sh --nosign` 生成的 `codex-nas.fpk` **仅限本地调试，不得发布或分发**。需要分发时，请先用 `fnpack cert import` 导入飞牛签发的开发者证书，再运行 `sh build.sh` 构建签名包。请勿将证书或私钥提交到仓库。
+
+构建脚本可用 `GO` 和 `FNPACK` 指定工具路径。Codex 为 OpenAI 软件；本项目与 OpenAI 或飞牛官方无隶属关系。开源许可见 `LICENSE`、`app/licenses/` 及 `app/ui/console/vendor/`。
