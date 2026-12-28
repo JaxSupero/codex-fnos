@@ -19,7 +19,7 @@ import (
 )
 
 const prefix = "/app/codex-nas"
-const version = "1.0.0"
+const version = "1.1.0"
 
 var workspaceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`)
 
@@ -158,13 +158,13 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			name = strings.TrimPrefix(p, "/static/")
 		}
 		switch name {
-		case "index.html", "console.css", "console.js", "vendor/vue.runtime.global.prod.js", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-fit.js":
+		case "index.html", "console.css", "console.js", "icons.js", "vendor/vue.runtime.global.prod.js", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-fit.js":
 			http.ServeFile(w, r, filepath.Join(a.assets, name))
 		default:
 			issue(w, 404, "资源不存在")
 		}
 	case r.Method == "GET" && p == "/api/state":
-		_, work, err := a.userPaths(uid)
+		home, work, err := a.userPaths(uid)
 		if err != nil {
 			issue(w, 500, "无法准备应用私有目录")
 			return
@@ -180,13 +180,22 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				names = append(names, e.Name())
 			}
 		}
+		st, statErr := os.Lstat(filepath.Join(home, ".codex", "auth.json"))
+		hasAuthFile := statErr == nil && st.Mode().IsRegular()
 		a.mu.Lock()
-		v := map[string]any{"version": version, "release": release, "installed": runtimeInstalled(runtimeDir), "installing": a.installing, "installError": a.installErr, "workspaces": names, "uid": uid}
-		if s := a.current; s != nil && s.uid == uid {
-			v["session"] = s.snapshot()
+		s := a.current
+		v := map[string]any{
+			"version": version, "release": release, "installed": runtimeInstalled(runtimeDir),
+			"installing": a.installing, "installError": a.installErr, "workspaces": names,
+			"uid": uid, "username": r.Header.Get("X-Trim-Username"), "hasAuthFile": hasAuthFile,
 		}
 		a.mu.Unlock()
+		if s != nil && s.uid == uid {
+			v["session"] = s.state()
+		}
 		reply(w, 200, v)
+	case r.Method == "GET" && p == "/api/plugins":
+		a.listPlugins(w, r, uid, runtimeDir)
 	case r.Method == "POST" && p == "/api/install":
 		if !decode(w, r, &struct{}{}) {
 			return
@@ -243,7 +252,10 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && p == "/api/session":
 		a.startSession(w, r, uid, runtimeDir)
 	case r.Method == "DELETE" && p == "/api/session":
-		if !decode(w, r, &struct{}{}) {
+		var in struct {
+			ID string `json:"id"`
+		}
+		if !decode(w, r, &in) {
 			return
 		}
 		a.mu.Lock()
@@ -251,6 +263,10 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		if s == nil || s.uid != uid {
 			issue(w, 404, "当前没有你的会话")
+			return
+		}
+		if in.ID != "" && in.ID != s.info.ID {
+			issue(w, 409, "会话已变更，请刷新后重试")
 			return
 		}
 		s.stop()

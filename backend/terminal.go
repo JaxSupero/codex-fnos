@@ -35,6 +35,7 @@ type session struct {
 	done    chan struct{}
 	backlog []byte
 	peer    *terminalPeer
+	stats   processStats
 }
 type terminalPeer struct {
 	ws   *websocket.Conn
@@ -62,12 +63,13 @@ func newSession(uid, mode, name, work, home, runtimeDir string, ended func(int))
 	cmd := exec.Command(filepath.Join(runtimeDir, "bin", "codex"), args...)
 	cmd.Dir = work
 	// Do not inherit fnOS platform credentials or the host user's environment.
-	cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + filepath.Join(home, ".codex"), "PATH=" + filepath.Join(runtimeDir, "codex-path") + ":/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "TERM=xterm-256color", "COLORTERM=truecolor"}
+	cmd.Env = codexEnv(home, runtimeDir)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 100})
 	if err != nil {
 		return nil, err
 	}
 	s := &session{uid: uid, info: sessionInfo{ID: hex.EncodeToString(key[:]), Mode: mode, Workspace: name, Active: true}, cmd: cmd, tty: f, done: make(chan struct{})}
+	s.stats = monitorProcess(cmd.Process.Pid)
 	drain := make(chan struct{})
 	go func() {
 		defer close(drain)

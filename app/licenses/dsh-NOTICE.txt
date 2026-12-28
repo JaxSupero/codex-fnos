@@ -1,0 +1,7 @@
+Codex NAS 1.1.0 — UI attribution
+
+Parts adapted from shuangji66/dsh (DeepSeek Harness console):
+https://github.com/shuangji66/dsh/tree/3feb30e7e076e226e2f3815bc8ca58bdd8be46f2/frontend/src
+Distributed under the Apache License 2.0; see LICENSE at the top of this package.
+
+Changes: selected SVG icons from utils/icons.ts and terminal colors from views/TerminalView.vue are provided as local JavaScript constants. The layout, key bar, themes and interactions based on App.vue, style.css, components/PageHeader.vue, components/KeypadBar.vue and views are adapted to the Codex NAS Vue runtime, API and PTY, with Codex-specific copy, controls, icon and functionality. No DeepSeek service, account integration, branding or marketplace is included.
