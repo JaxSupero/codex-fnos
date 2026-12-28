@@ -1,0 +1,12 @@
+appname               = codex-nas
+version               = 1.0.0
+display_name          = Codex NAS 控制台
+desc                  = 面向管理员的第三方 Codex CLI 控制台。通过飞牛统一网关在浏览器中使用终端，默认使用应用私有工作区。
+platform              = x86
+source                = thirdparty
+maintainer            = Codex NAS Contributors
+distributor           = Codex NAS Contributors
+ctl_stop              = true
+checkport             = false
+desktop_uidir         = ui
+desktop_applaunchname = codex-nas.Application

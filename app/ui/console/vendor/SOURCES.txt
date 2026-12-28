@@ -1,0 +1,21 @@
+Bundled unmodified browser distributions, no build step and no CDN at runtime.
+All three packages are MIT; their license texts are included separately.
+
+vue 3.5.26
+  https://registry.npmjs.org/vue/-/vue-3.5.26.tgz
+  SHA-512: 489fcd4dc715c80a0d5099a433d294a8f718958faef0e54bd57e445bd448b37721e47dae111c72c88508e0c47154248e88472ea57f7134675ed6d2fd64aa6298
+  package/dist/vue.runtime.global.prod.js -> vue.runtime.global.prod.js
+  package/LICENSE -> vue.LICENSE
+
+@xterm/xterm 5.5.0
+  https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz
+  SHA-512: 86a24761a41be4ea6d36e9e7c809e41f233c6828d9d4c1080d342ed6221b6d30ffc68a6cf75341e72ab564afdd0b62436d55ad176df352d97d244d8dab04fcec
+  package/lib/xterm.js -> xterm.js
+  package/css/xterm.css -> xterm.css
+  package/LICENSE -> xterm.LICENSE
+
+@xterm/addon-fit 0.10.0
+  https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.10.0.tgz
+  SHA-512: 5056240e6e0751a85fda59c4c87be2a39d5334688b2baea6a8fd89a004f2ee14597976863110ebd34262485ee6eb7bd1e562804c5eb4e721208092acc3426931
+  package/lib/addon-fit.js -> addon-fit.js
+  package/LICENSE -> addon-fit.LICENSE

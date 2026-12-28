@@ -1,0 +1,64 @@
+#!/bin/sh
+set -uf
+umask 077
+: "${TRIM_APPDEST:?}" "${TRIM_PKGVAR:?}"
+bin=$TRIM_APPDEST/bin/codex-console
+sock=$TRIM_APPDEST/app.sock
+run=$TRIM_PKGVAR/run
+file=$run/console.pid
+fail() { echo "codex-nas: $*" >&2; exit 1; }
+[ -d "$run" ] && [ ! -L "$run" ] || { [ "${1-}" = status ] && exit 3; fail '运行目录不存在'; }
+exec 9>>"$run/control.lock"
+flock -x 9 || fail '无法锁定运行目录'
+# After the final ')' field 3 comes first, so field 22 is now 20.
+stamp() {
+    IFS= read -r line < "/proc/$pid/stat" || return 1
+    set -- ${line##*) }
+    [ "$#" -ge 20 ] && [ "$1" != Z ] && printf '%s' "${20}"
+}
+alive() {
+    [ "/proc/$pid/exe" -ef "$bin" ] && [ "$(stamp 2>/dev/null)" = "$born" ] && [ -n "$born" ]
+}
+tracked() {
+    [ -f "$file" ] && read -r pid born < "$file" || return 1
+    case $pid in ''|0*|1|*[!0-9]*) return 1;; esac
+    alive
+}
+ready() { [ -S "$sock" ] && [ ! -L "$sock" ] && alive; }
+stop() {
+    if tracked; then
+        echo '正在停止 Codex NAS 控制台…'
+        kill -TERM "$pid" || :
+        i=0
+        while alive && [ "$i" -lt 120 ]; do sleep 0.1; i=$((i+1)); done
+        if alive; then kill -KILL "$pid" || :; sleep 0.3; fi
+        if alive; then fail '无法停止控制台'; fi
+    fi
+    rm -f "$file"
+}
+case ${1-} in
+status) tracked && ready && exit 0; exit 3;;
+stop) stop;;
+start)
+    [ "$(id -u)" != 0 ] || fail '请以专用应用用户启动'
+    if tracked; then ready && exit 0; fail '已有进程但网关未就绪'; fi
+    [ -x "$bin" ] || fail '缺少控制台程序'
+    cd "$TRIM_APPDEST" || exit 1
+    "$bin" 9>&- </dev/null >/dev/null 2>&1 &
+    pid=$!
+    born=$(stamp) || fail '控制台未启动'
+    if ! (set -C; printf '%s %s\n' "$pid" "$born" > "$file.$$" ) || ! mv -f "$file.$$" "$file"; then
+        alive && kill -TERM "$pid"
+        fail '无法写入 PID'
+    fi
+    i=0
+    while [ "$i" -lt 100 ]; do
+        sleep 0.1
+        kill -0 "$pid" 2>/dev/null || break
+        if ready; then sleep 0.1; if ready; then echo 'Codex NAS 控制台已启动'; exit 0; fi; fi
+        i=$((i+1))
+    done
+    stop
+    fail '启动失败，请检查网关套接字和目录权限';;
+*) fail '用法：main start|stop|status';;
+esac

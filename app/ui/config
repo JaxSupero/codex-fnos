@@ -1,0 +1,15 @@
+{
+    ".url": {
+        "codex-nas.Application": {
+            "title": "Codex NAS 控制台",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/codex-nas",
+            "gatewaySocket": "app.sock",
+            "url": "/app/codex-nas",
+            "allUsers": false,
+            "control": { "accessPerm": "readonly" }
+        }
+    }
+}

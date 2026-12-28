@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+umask 077
+: "${TRIM_PKGVAR:?}"
+for dir in "$TRIM_PKGVAR/run" "$TRIM_PKGVAR/console-data"; do
+    [ ! -L "$dir" ] || exit 1
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+done
