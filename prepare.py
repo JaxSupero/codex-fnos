@@ -35,7 +35,7 @@ def extract_file(bundle, member, output):
 def main():
     mappings = {
         'vue.LICENSE', 'vue.runtime.global.prod.js', 'xterm.LICENSE',
-        'xterm.js', 'xterm.css', 'addon-fit.LICENSE', 'addon-fit.js',
+        'xterm.js', 'xterm.css', 'addon-fit.LICENSE', 'addon-fit.js', 'trim.js',
     }
     sources = (UI / 'SOURCES.txt').read_text(encoding='utf-8') + '\n'
     for url, digest, lines in re.findall(r'^  (https://[^\s]+)\n  SHA-512: ([0-9a-f]{128})\n((?:  package/[^\n]+\n)+)', sources, re.M):

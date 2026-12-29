@@ -17,11 +17,13 @@ import (
 )
 
 const prefix = "/app/codex-nas"
-const version = "1.1.1"
+const version = "1.2.0"
 
 var workspaceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`)
 
 type console struct {
+	chats        chatStore
+	bookmarkMu   sync.Mutex
 	guard        pageGuard
 	ctx          context.Context
 	data, assets string
@@ -90,7 +92,16 @@ func issue(w http.ResponseWriter, status int, text string) {
 	reply(w, status, map[string]string{"error": text})
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	limit := int64(4096)
+	// Preserve the small limit for control operations. Chat bounds the decoded prompt too.
+	route := strings.TrimPrefix(r.URL.Path, prefix)
+	if route == "/api/chat" && r.Method == "POST" {
+		limit = 128 << 10
+	}
+	if route == "/api/paths" || route == "/api/session" {
+		limit = 16 << 10
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(v) != nil || decoder.Decode(new(any)) != io.EOF {
 		issue(w, 400, "请求格式无效")
@@ -131,11 +142,15 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			name = strings.TrimPrefix(p, "/static/")
 		}
 		switch name {
-		case "index.html", "console.css", "console.js", "icons.js", "vendor/vue.runtime.global.prod.js", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-fit.js":
+		case "index.html", "console.css", "console.js", "icons.js", "studio.js", "studio.css", "vendor/trim.js", "vendor/vue.runtime.global.prod.js", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-fit.js":
 			http.ServeFile(w, r, filepath.Join(a.assets, name))
 		default:
 			issue(w, 404, "资源不存在")
 		}
+	case p == "/api/chat" || p == "/api/chats" || p == "/api/chat/stop":
+		a.chatAPI(w, r, uid, p, runtimeDir)
+	case (p == "/api/roots" && r.Method == "GET") || (p == "/api/paths" && (r.Method == "POST" || r.Method == "DELETE")):
+		a.projectAPI(w, r, uid)
 	case r.Method == "GET" && p == "/api/state":
 		site := pageSite(r)
 		if r.URL.Query().Has("site") && !pageMatches(r, site) {
@@ -158,11 +173,19 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				names = append(names, e.Name())
 			}
 		}
+		paths, err := readBookmarks(home)
+		if err != nil {
+			issue(w, 500, err.Error())
+			return
+		}
+		names = append(names, paths...)
+		runningChat := a.chats.active(uid)
 		st, statErr := os.Lstat(filepath.Join(home, ".codex", "auth.json"))
 		hasAuthFile := statErr == nil && st.Mode().IsRegular()
 		a.mu.Lock()
 		s := a.current
 		v := map[string]any{
+			"activeChat": runningChat, "workspaceRoot": work,
 			"version": version, "release": release, "installed": runtimeInstalled(runtimeDir),
 			"installing": a.installing, "installError": a.installErr, "workspaces": names,
 			"uid": uid, "username": r.Header.Get("X-Trim-Username"), "hasAuthFile": hasAuthFile,
@@ -287,7 +310,7 @@ func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runt
 	if in.Mode != "codex" {
 		in.Workspace = "default"
 	}
-	if !workspaceName.MatchString(in.Workspace) {
+	if !filepath.IsAbs(in.Workspace) && !workspaceName.MatchString(in.Workspace) {
 		issue(w, 400, "无效工作区")
 		return
 	}
@@ -300,10 +323,11 @@ func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runt
 		issue(w, 500, "无法准备应用私有目录")
 		return
 	}
-	work := filepath.Join(root, in.Workspace)
-	st, err := os.Lstat(work)
-	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 {
-		issue(w, 404, "工作区不存在或权限不符")
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	work, err := workspaceDir(ctx, uid, home, root, in.Workspace, true)
+	if err != nil {
+		issue(w, 403, err.Error())
 		return
 	}
 	a.mu.Lock()
@@ -327,6 +351,6 @@ func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runt
 		a.event(uid, "无法启动 Codex 终端")
 		return
 	}
-	a.event(uid, "已开启 "+in.Mode+" 会话（"+in.Workspace+"）")
+	a.event(uid, "已开启 "+in.Mode+" 会话")
 	reply(w, 201, s.snapshot())
 }

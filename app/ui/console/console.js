@@ -1,4 +1,4 @@
-// Codex NAS 1.1 — Vue runtime adaptation of the dsh navigation and views.
+// Codex NAS 1.2 — Vue runtime adaptation of the dsh navigation and views.
 // Original layout: shuangji66/dsh, Apache-2.0. See app/licenses/dsh-NOTICE.txt.
 // Only trusted, bundled symbols contain markup. All server values use Vue text nodes.
 (() => {
@@ -6,7 +6,7 @@
   const {createApp, h, ref, computed, watch, nextTick, onMounted, onBeforeUnmount} = Vue;
   const base = '/app/codex-nas';
   const pages = [
-    ['overview','overview','概览','Overview'],['settings','settings','设置','Settings'],
+    ['overview','overview','概览','Overview'],['chat','chat','对话','Chat'],['settings','settings','设置','Settings'],
     ['directory','folder','目录','Directories'],['plugins','plugin','插件','Plugins'],
     ['terminal','terminal','终端','Terminal'],['logs','logs','日志','Logs']
   ];
@@ -127,7 +127,7 @@
       if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(name)){noticeFor(t('目录名称格式不正确','Invalid directory name'),true);return;}
       act(async()=>{
         const result=await api('workspaces','POST',{name});
-        info.value.workspaces=[...new Set([...workspaces(),result.name])];selectSpace(result.name);
+        info.value.workspaces=[...new Set([...workspaces(),result.name])];selectSpace(result.name);studio.newChat();
         closeModal(); noticeFor(t('已选择目录 ','Selected ')+result.name);
       });
     }
@@ -177,7 +177,7 @@
     function persist(){
       const d=draft.value;
       theme.value=d.theme;lang.value=d.lang;font.value=d.font;blink.value=d.blink==='true';
-      if(workspaces().includes(d.space))selectSpace(d.space);
+      if(workspaces().includes(d.space)&&selected.value!==d.space){selectSpace(d.space);studio.newChat();}
       save('font',font.value);save('blink',blink.value);noticeFor(t('设置已保存到当前浏览器','Settings saved in this browser'));
     }
     function exportLog(){
@@ -337,7 +337,7 @@
     }
     const tiny=(s,fn,disabled=false,style='')=>btn(s,fn,'mini '+style,disabled);
     function runButton(){
-      return btn(t('启动','Start'),()=>start(),'start',busy.value||!installed.value);
+      return btn(t('启动终端','Start CLI'),()=>start(),'start',busy.value||!installed.value);
     }
     function installButton(){return btn(info.value?.installing?t('下载中…','Downloading…'):t('安装官方 Codex','Install Codex'),install,'primary',!info.value||info.value.installing||busy.value);}
     const openTerminal=()=>navigate('terminal');
@@ -346,6 +346,7 @@
       const tone=!valid||low==null?'':value<low?' good':value<high?' warn':' bad';
       return box('metric',[box('metric-key',key),box('mono metric-val'+tone,valid?fmt(value):'—')]);
     }
+    const studio=createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,chip,mono,noticeFor,selected,selectSpace,workspaces,navigate,refresh,start,openModal,installed,active,busy});
     function overview(){
       const s=info.value, x=active.value?session.value:null, auth=!!s?.hasAuthFile;
       const req=!installed.value, wait=s?.installing, idleStatus=req?(wait?t('安装中','Installing'):t('未安装','Not installed')):idle();
@@ -354,9 +355,9 @@
         x.mode==='codex'?btn(t('重启','Restart'),()=>openModal('restart'),'warning',busy.value):btn(t('查看终端','Terminal'),openTerminal)]:[runButton()];
       const version=(label,v,action)=>row(label,group(btn(v,action,'text version'),btn(icon('refresh'),()=>act(async()=>{await refresh();if(!fault.value)noticeFor(t('已刷新本机状态','Local status refreshed'));}),'symbol',busy.value,{'aria-label':t('刷新本机状态','Refresh local status'),title:t('刷新本机状态','Refresh local status')})));
       const account=x&&x.mode==='login'?tiny(t('查看验证码','View code'),openTerminal):auth?tiny(t('退出登录','Sign out'),()=>openModal('logout'),req||!!x||busy.value,'danger'):tiny(t('设备登录','Sign in'),()=>start('login'),req||!!x||busy.value);
-      return [header('overview',[h('a',{class:'btn mini',target:'_blank',rel:'noopener noreferrer',href:base+'?view=terminal'},t('标签页进入','Open in tab'))]),
+      return [header('overview',[tiny(t('打开对话','Chat'),()=>navigate('chat'),false,'primary'),h('a',{class:'btn mini',target:'_blank',rel:'noopener noreferrer',href:base+'?view=chat'},t('标签页进入','Open in tab'))]),
         box('grid two fade',[
-          card(pair('OpenAI Codex',t('进程状态与资源占用','Process state and resource usage'),badge),
+          card(pair('OpenAI Codex',t('终端进程与资源占用','CLI terminal and resource usage'),badge),
             box('metrics',[
               metric(t('CPU 使用率','CPU usage'),x?.cpuPercent,20,50,v=>v.toFixed(1)+'%'),
               metric(t('内存占用','Memory'),x?.memoryMB,500,1000,v=>Math.round(v*10)/10+' MB'),
@@ -370,7 +371,7 @@
               row(t('运行架构','Platform'),mono('Linux x86_64'))
             ]),s?.installError?h('p',{class:'bad small'},s.installError):null,
             wait?box('progress',box('indeterminate',''),{role:'progressbar','aria-label':t('安装中','Installing')}):null,
-            box('version-action',[req?installButton():btn(t('进入终端','Open terminal'),openTerminal)])),
+            box('version-action',[req?installButton():group(tiny(t('进入终端','Terminal'),openTerminal),tiny(t('网页对话','Web chat'),()=>navigate('chat'),false,'primary'))])),
           card(pair(t('OpenAI 账号','OpenAI account'),t('使用设备验证码登录 Codex','Sign in to Codex with a device code'),account),
             box('account',[box('avatar',[icon('user')]),box('account-text',[
               h('strong',auth?t('已保存登录配置','Login configuration saved'):t('未检测到登录配置','No saved login')),
@@ -390,19 +391,9 @@
         box('grid two fade',[
           block(t('控制台','Console'),field('theme',t('外观主题','Theme'),themes,nameTheme),field('lang',t('界面语言','Language'),languages,nameLang)),
           block(t('终端','Terminal'),field('font',t('字体大小','Font size'),['12','13','14','15','16','18'],x=>x+' px'),field('blink',t('光标闪烁','Blink cursor'),['true','false'],v=>v==='true'?t('开启','On'):t('关闭','Off'))),
-          block(t('工作区','Workspace'),field('space',t('默认工作目录','Default directory'),workspaces()),sub(t('偏好仅保存在本浏览器中。更改目录将在下一次启动时生效。','Settings are local to this browser. The directory applies to the next session.'))),
-          block(t('运行环境','Runtime'),box('rows',[row(t('访问方式','Access'),t('飞牛统一网关','fnOS gateway')),row(t('沙箱','Sandbox'),mono('workspace-write')),row(t('审批策略','Approvals'),mono('on-request')),row(t('下载源','Source'),mono('registry.npmjs.org'))]))
+          block(t('工作区','Workspace'),field('space',t('默认工作目录','Default directory'),workspaces()),group(tiny(t('添加 NAS 路径','Add NAS folder'),()=>navigate('directory'))),sub(t('默认目录保存在本浏览器，仅用于新对话和下次启动的终端。','Your local default applies to new chats and new terminals.'))),
+          block(t('运行环境','Runtime'),box('rows',[row(t('访问方式','Access'),t('飞牛统一网关','fnOS gateway')),row(t('终端沙箱','Terminal sandbox'),mono('workspace-write')),row(t('对话默认沙箱','Default chat sandbox'),mono('read-only')),row(t('审批策略','Approvals'),mono('on-request')),row(t('下载源','Source'),mono('registry.npmjs.org'))]))
         ])];
-    }
-    function directories(){
-      return [header('directory',[tiny(t('新建目录','New directory'),()=>openModal('new'),!info.value)]),
-        box('grid fade',workspaces().map(name=>{
-          const selectedNow=name===selected.value, inUse=active.value&&session.value.workspace===name;
-          return h('section',{key:name,class:['card lift directory',{picked:selectedNow}]},[
-            box('dir-name',[icon('folder'),mono(name)]),sub(t('应用私有工作区','Private workspace')),
-            box('dir-actions',[group(name==='default'?chip(t('主目录','Home'),'tint'):null,inUse?chip(t('使用中','In use'),'success'):null),
-              selectedNow?chip(t('已选择','Selected'),'tint'):tiny(t('选择','Select'),()=>{selectSpace(name);noticeFor(active.value?t('下次启动时使用该目录。','Applies to the next session.'):t('已选择 ','Selected ')+name);})])]);
-        })),sub(t('此处只列出应用私有目录，不会更改 NAS 文件共享权限。','Only private workspaces are listed. NAS share permissions remain unchanged.'))];
     }
     function pluginPage(){
       const list=plugins.value.filter(x=>(filter.value==='all'||(filter.value==='on'?x.enabled===true:x.enabled===false))&&[x.name,x.marketplace].join(' ').toLowerCase().includes(query.value.trim().toLowerCase()));
@@ -428,7 +419,7 @@
     function terminalPage(){
       const x=session.value, ready=link.value==='online', pending=link.value==='pending';
       const reconnect=()=>{if(x?.id)attach(x.id);};
-      const controls=[tiny(t('快捷指令','Shortcuts'),()=>openModal('quick'),!ready),tiny(t('粘贴','Paste'),paste,!ready),tiny(t('重连','Reconnect'),reconnect,!x?.active||pending),tiny(t('清空','Clear'),()=>term?.clear(),!attachedID.value)];
+      const controls=[tiny(t('对话','Chat'),()=>navigate('chat'),false,'primary'),tiny(t('快捷指令','Shortcuts'),()=>openModal('quick'),!ready),tiny(t('粘贴','Paste'),paste,!ready),tiny(t('重连','Reconnect'),reconnect,!x?.active||pending),tiny(t('清空','Clear'),()=>term?.clear(),!attachedID.value)];
       const summary=!installed.value?t('尚未安装 Codex','Codex is not installed'):pending?t('正在连接…','Connecting…'):x?.active?t('会话已断开，可手动重连。','Disconnected. Reconnect to continue.'):x?t('上次会话已结束','Session ended')+' · '+(x.exitCode??'—'):t('当前没有运行中的会话','No active session');
       const lead=box('terminal-empty',[icon('terminal'),h('strong',summary),
         installed.value?group(mono(x?.active?x.workspace:selected.value),!x?.active?tiny(t('切换目录','Directories'),()=>navigate('directory')):null):null,
@@ -487,7 +478,7 @@
     }
     return ()=>{
       const key=page.value;
-      const view=({overview,settings,directory:directories,plugins:pluginPage,logs:logPage})[key];
+      const view=({overview,settings,chat:studio.chat,directory:studio.directories,plugins:pluginPage,logs:logPage})[key];
       return box('shell'+(fold.value?' folded':''),[sidebar(),nav(true),
         h('main',{ref:main},[
           fault.value?box('fault',[h('span',fault.value),tiny(t('重试','Retry'),refresh)],{role:'alert'}):null,

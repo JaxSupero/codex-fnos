@@ -10,3 +10,4 @@ __pycache__/
 /app/ui/console/vendor/xterm.js
 /app/ui/console/vendor/xterm.css
 /app/ui/console/vendor/addon-fit.js
+/app/ui/console/vendor/trim.js

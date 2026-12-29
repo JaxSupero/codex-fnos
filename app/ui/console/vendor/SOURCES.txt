@@ -1,5 +1,11 @@
 Bundled unmodified browser distributions, no build step and no CDN at runtime.
-All three packages are MIT; their license texts are included separately.
+Vue, xterm and addon-fit are MIT; their license texts are included separately.
+The fnOS SDK is the official Trim host integration: https://www.npmjs.com/package/@trimjs/web-app
+
+@trimjs/web-app 0.7.0
+  https://registry.npmjs.org/@trimjs/web-app/-/web-app-0.7.0.tgz
+  SHA-512: 29d9fa837b5053ba192b543a95459c5ae739acc6918c26fe764cf27d79a17f1d068b185e38db77d3e1fefc7d5733a28dfdec99d94d64268f8723d095761a1148
+  package/dist/index.js -> trim.js
 
 vue 3.5.26
   https://registry.npmjs.org/vue/-/vue-3.5.26.tgz

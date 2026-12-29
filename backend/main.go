@@ -81,9 +81,11 @@ func run() error {
 	if s != nil {
 		s.stop()
 	}
-	shutdown, done := context.WithTimeout(context.Background(), 4*time.Second)
+	shutdown, done := context.WithTimeout(context.Background(), 3*time.Second)
 	defer done()
-	return httpd.Shutdown(shutdown)
+	err = httpd.Shutdown(shutdown)
+	a.chats.stopAll()
+	return err
 }
 func main() {
 	if err := run(); err != nil {
