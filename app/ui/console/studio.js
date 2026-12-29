@@ -5,9 +5,15 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
   const {h,ref,computed,watch,nextTick,onBeforeUnmount}=Vue;
   const roots=ref([]), rootsBusy=ref(false), rootError=ref(''), path=ref(''), pathBusy=ref(false), pathError=ref('');
   const uid=()=>info.value?.uid;
-  const label=name=>name?.startsWith('/')?name:`${info.value?.workspaceRoot||''}/${name||'default'}`;
+  const route=()=>info.value?.models?.active||'';
+  const profile=computed(()=>info.value?.models?.profiles?.find(x=>x.id===route()));
   const current=ref(null), chats=ref([]), prompt=ref(''), loading=ref(false), sending=ref(false),
     writable=ref(false), panel=ref(false), problem=ref(''), feed=ref(null), input=ref(null), stopping=ref(false);
+  const promptRoute=ref(null);
+  const mismatch=computed(()=>!!current.value&&(current.value.profileId||'')!==route()||!!prompt.value.trim()&&promptRoute.value!==null&&promptRoute.value!==route());
+  watch(prompt,(v,old)=>{if(!v.trim())promptRoute.value=null;else if(!old.trim())promptRoute.value=route();},{flush:'sync'});
+  const workspaceDialog=ref(), removeTarget=ref(''),removeError=ref(''),trashOpen=ref(false);
+  const label=name=>name?.startsWith('/')?name:`${info.value?.workspaceRoot||''}/${name||'default'}`;
   let generation=0, viewTicket=0, readTicket=0, listTicket=0, tick, stick=true, initialLoad=true;
   const running=computed(()=>!!current.value?.running);
   const directory=computed(()=>current.value?.workspace||selected.value);
@@ -54,11 +60,36 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
     }catch(e){if(gen===generation)pathError.value=e.message||t('未能添加这个目录','Could not add this folder');}
     finally{if(gen===generation)pathBusy.value=false;}
   }
-  async function forget(name){
-    if(pathBusy.value||!confirm(t('仅移除工作区快捷方式，不删除 NAS 文件，也不撤销飞牛授权。','Remove only the shortcut? Files and fnOS permissions will not change.')))return;
-    const gen=generation;pathBusy.value=true;
-    try{await api('paths','DELETE',{path:name});if(gen===generation){if(selected.value===name)chooseProject('default');await refresh();}}
-    catch(e){noticeFor(e.message,true);}finally{if(gen===generation)pathBusy.value=false;}
+  function occupied(name){const v=info.value;return !!(v?.session?.active&&v.session.workspace===name||v?.activeWorkspace===name||running.value&&current.value.workspace===name);}
+  function removeAsk(name){
+    if(name==='default'||pathBusy.value||occupied(name))return;
+    removeError.value='';removeTarget.value=name;
+    nextTick(()=>{const d=workspaceDialog.value;if(d&&!d.open)d.showModal();});
+  }
+  function cancelRemove(){workspaceDialog.value?.close();removeTarget.value='';removeError.value='';}
+  async function move(name,restore=false){
+    if(!uid()||!name||name==='default'||pathBusy.value||occupied(name))return;
+    const gen=generation,external=name.startsWith('/');pathBusy.value=true;removeError.value='';
+    try{
+      if(external)await api('paths','DELETE',{path:name});
+      else await api(restore?'workspaces/restore':'workspaces',restore?'POST':'DELETE',{name});
+      if(gen!==generation)return;
+      if(!restore&&selected.value===name)selectSpace('default');
+      cancelRemove();
+      if(!external)trashOpen.value=true;
+      await refresh();
+      if(gen===generation)noticeFor(restore?t('已恢复工作区','Workspace restored'):external?t('已移除书签，NAS 文件未更改','Bookmark removed. NAS files unchanged.'):t('已移入回收站，可在目录页恢复','Moved to the recycle bin. Restore it from Directories.'));
+    }catch(e){if(gen===generation){if(removeTarget.value)removeError.value=e.message;else noticeFor(e.message,true);}}
+    finally{if(gen===generation)pathBusy.value=false;}
+  }
+  function removeDialog(){
+    const name=removeTarget.value,ext=name.startsWith('/');
+    return h('dialog',{ref:workspaceDialog,'aria-labelledby':'remove-title',onCancel:e=>{e.preventDefault();if(!pathBusy.value)cancelRemove();}},name?[box('dialog-body',[
+      h('h2',{id:'remove-title'},ext?t('移除 NAS 目录？','Remove NAS folder?'):t('删除私有工作区？','Delete workspace?')),
+      box('remove-target',mono(label(name))),
+      sub(ext?t('只移除此书签，不删除文件，也不撤销飞牛授权。','Only this shortcut is removed. NAS files and access grants stay in place.'):t('工作区及文件会移入应用回收站，可随时恢复。原对话保留，恢复后可继续。','Files move to the app recycle bin. Chat history stays available and can resume after restoration.')),
+      removeError.value?h('p',{class:'bad small',role:'alert'},removeError.value):null,
+      box('dialog-foot',[btn(t('取消','Cancel'),cancelRemove,'',pathBusy.value),btn(ext?t('移除书签','Remove shortcut'):t('移入回收站','Move to bin'),()=>move(name),'danger',pathBusy.value||occupied(name))])])]:[]);
   }
   function pathForm(){
     const valid=path.value.startsWith('/'), locked=pathBusy.value||!info.value;
@@ -75,18 +106,23 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
     ]);
   }
   function directories(){
-    return [header('directory',[tiny(t('新建私有目录','New private folder'),()=>openModal('new'),!info.value)]),pathForm(),
+    const trash=info.value?.trash||[];
+    return [header('directory',[tiny(t('回收站','Bin')+' ('+trash.length+')',()=>trashOpen.value=!trashOpen.value,!info.value,'bin-toggle'),tiny(t('新建私有目录','New private folder'),()=>openModal('new'),!info.value)]),
+      trashOpen.value?box('card recycle',[box('project-title',[h('h2',t('私有工作区回收站','Workspace recycle bin')),tiny(t('收起','Close'),()=>trashOpen.value=false)]),
+        sub(trash.length?t('文件未被清空，恢复时不会覆盖同名目录。','Files are retained. Restoring will not replace existing folders.'):t('回收站是空的','The bin is empty.')),
+        ...trash.map(name=>box('bin-row',[mono(name),tiny(t('恢复','Restore'),()=>move(name,true),pathBusy.value,'primary')],{key:name}))]):null,
+      removeDialog(),pathForm(),
       box('project-title',[h('h2',t('我的工作区','My workspaces')),sub(t('选择后用于新对话和下次启动的终端。','For new chats and the next terminal.'))]),
       box('grid fade',workspaces().map(name=>{
         const picked=name===selected.value, external=name.startsWith('/');
-        const used=active.value&&info.value.session.workspace===name;
+        const used=occupied(name);
         return h('section',{key:name,class:['card lift directory',{picked}]},[
           box('dir-name',[icon('folder'),h('strong',external?name.split('/').pop():name)]),
           h('p',{class:'mono project-path'},label(name)),
-          group(chip(external?t('NAS 路径','NAS path'):t('私有目录','Private')),used?chip(t('终端使用中','Terminal'),'success'):null),
-          box('dir-actions',[external?tiny(t('移除','Remove'),()=>forget(name),used||pathBusy.value):null,
+          group(chip(external?t('NAS 路径','NAS path'):t('私有目录','Private')),used?chip(t('使用中','In use'),'success'):name==='default'?chip(t('默认 · 受保护','Protected')):null),
+          box('dir-actions',[name!=='default'?tiny(external?t('移除书签','Remove bookmark'):t('删除','Delete'),()=>removeAsk(name),used||pathBusy.value||sending.value,external?'bookmark-remove':'danger trash-delete'):null,
             picked?tiny(t('开始新对话','New chat'),nextChat,false,'primary'):tiny(t('选择','Select'),()=>{chooseProject(name);noticeFor(t('已选为默认目录','Default workspace selected'));})])]);
-      })),sub(t('移除仅删除本应用保存的路径记录。撤销访问权限请使用飞牛应用设置。','Removing a shortcut does not revoke its grant. Manage access in fnOS settings.'))];
+      })),sub(t('私有工作区删除后可恢复；NAS 目录仅移除书签。使用中的工作区请先停止终端或结束回复。','Private workspaces can be restored. External folders are unlinked only. Stop active terminals and replies first.'))];
   }
   function scroll(force=false){nextTick(()=>{const el=feed.value;if(el&&(force||stick))el.scrollTop=el.scrollHeight;});}
   function clearView(){++viewTicket;clearTimeout(tick);loading.value=false;problem.value='';panel.value=false;stick=true;stopping.value=false;writable.value=false;}
@@ -95,7 +131,7 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
     if(!uid())return;const id=++listTicket;
     try{const result=await api('chats');if(id!==listTicket)return;chats.value=result.chats||[];
       if(initialLoad&&page.value==='chat'&&!current.value&&!prompt.value&&!sending.value){
-        initialLoad=false;const last=chats.value.find(r=>r.id===info.value.activeChat&&r.workspace===selected.value)||chats.value.find(r=>r.workspace===selected.value);
+        initialLoad=false;const matches=r=>(r.profileId||'')===route()&&r.workspace===selected.value;const last=chats.value.find(r=>r.id===info.value.activeChat&&matches(r))||chats.value.find(matches);
         if(last)openChat(last.id);
       }
     }catch(e){if(id===listTicket)problem.value=e.message;}
@@ -132,7 +168,7 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
     catch(e){if(gen===generation)problem.value=e.message;}
   }
   async function send(){
-    if(!prompt.value.trim()||sending.value||running.value||loading.value||!installed.value||!uid())return;
+    if(mismatch.value||!prompt.value.trim()||sending.value||running.value||loading.value||!installed.value||!uid())return;
     const text=prompt.value, old=current.value;
     if(new TextEncoder().encode(text).length>32768){problem.value=t('消息超过 32 KiB，请拆分发送。','Split messages larger than 32 KiB.');return;}
     const workspace=directory.value;
@@ -140,7 +176,7 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
     if(writable.value&&!confirm(t('允许 Codex 在本轮修改以下工作区的文件？\n','Allow file edits in this workspace for one turn?\n')+label(workspace)))return;
     const ticket=++viewTicket;initialLoad=false;sending.value=true;stick=true;problem.value='';
     try{
-      const data=await api('chat','POST',{id:old?.id||'',rev:old?.rev||0,workspace,prompt:text,writable:writable.value});
+      const data=await api('chat','POST',{id:old?.id||'',rev:old?.rev||0,profileId:route(),workspace,prompt:text,writable:writable.value});
       if(ticket!==viewTicket)return;
       current.value=data;if(prompt.value===text)prompt.value='';writable.value=false;
       scroll(true);list();schedule(170);refresh();nextTick(resizeInput);
@@ -164,11 +200,13 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
     }else clearTimeout(tick);
   }
   function reset(){
-    ++generation;++listTicket;clearView();current.value=null;chats.value=[];sending.value=false;prompt.value='';
+    cancelRemove();trashOpen.value=false;++generation;++listTicket;clearView();current.value=null;chats.value=[];sending.value=false;prompt.value='';
     path.value='';pathError.value='';roots.value=[];rootError.value='';pathBusy.value=false;rootsBusy.value=false;initialLoad=true;
   }
   watch([page,uid],([tab,id],[prevTab,prevID])=>{if(id!==prevID)reset();enter();});
   watch(()=>info.value?.activeChat,(id,old)=>{if(page.value==='chat'&&id!==old&&uid())list();});
+  watch(page,()=>{cancelRemove();trashOpen.value=false;});
+  watch(route,()=>{writable.value=false;});
   const visible=()=>{if(!document.hidden)enter();};
   document.addEventListener('visibilitychange',visible);
   onBeforeUnmount(()=>{reset();document.removeEventListener('visibilitychange',visible);});
@@ -197,7 +235,7 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
       box('thread-title',[h('strong',t('历史对话','History')),tiny(t('关闭','Close'),()=>panel.value=false,false,'hide-wide')]),
       box('thread-scroll',chats.value.length?chats.value.map(row=>box('thread-row'+(row.id===current.value?.id?' selected':''),[
         h('button',{class:'thread-open',title:row.title,disabled:sending.value,onClick:()=>openChat(row.id)},[
-          h('span',row.title),h('small',[(row.running?'● ':''),shortName(row.workspace),' · ',new Date(row.updated).toLocaleDateString()])]),
+          h('span',row.title),h('small',[(row.running?'● ':''),shortName(row.workspace),' · ',row.modelLabel||'Codex',' · ',new Date(row.updated).toLocaleDateString()])]),
         row.running?null:h('button',{type:'button',class:'thread-remove',title:t('移除网页记录','Remove entry'),'aria-label':t('移除网页记录','Remove entry'),disabled:sending.value,onClick:()=>removeChat(row.id)},'×')],{key:row.id})):sub(t('发送第一条消息后，对话会保存在这里。','Chats will appear here after you send a message.')))
     ]);
   }
@@ -220,19 +258,20 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
       fixed?tiny(t('换目录开新对话','New workspace'),()=>{newChat();navigate('directory');},sending.value):tiny(t('添加路径','Add path'),()=>navigate('directory'),sending.value)]);
   }
   function chatControls(){
-    const locked=running.value||sending.value||loading.value||!uid()||!installed.value;
-    const auth=info.value?.hasAuthFile, login=info.value?.session?.mode==='login'&&active.value;
+    const locked=mismatch.value||running.value||sending.value||loading.value||!uid()||!installed.value;
+    const auth=!!profile.value||info.value?.hasAuthFile, login=info.value?.session?.mode==='login'&&active.value;
     const onKeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&matchMedia('(pointer: fine)').matches){e.preventDefault();send();}
     };
     return box('chat-write',[
       !installed.value?box('studio-banner',[t('请先安装运行时','Install the runtime first'),tiny(t('安装 Codex','Install Codex'),()=>openModal('runtime'),!uid())]):
       !auth?box('studio-banner',[t('尚未检测到登录配置','No saved login'),login?tiny(t('查看验证码','Device code'),()=>navigate('terminal')):tiny(t('设备登录','Sign in'),()=>start('login'),active.value||busy.value||running.value)]):null,
+      mismatch.value?box('studio-banner warn',[t('模型配置不同，旧对话不会发给新服务。请切回原配置或新建对话。','Different profile. Switch back or start a new chat. Previous messages will not be forwarded.'),tiny(t('新对话','New chat'),newChat,sending.value)]):null,
       elsewhere.value?box('studio-banner',[t('另一条对话正在回复','Another reply is running'),tiny(t('查看','Open'),()=>openChat(info.value.activeChat))]):null,
       problem.value?box('studio-banner bad',[h('span',problem.value),tiny(t('刷新','Refresh'),()=>{problem.value='';enter();})],{role:'alert'}):null,
       box('composer',[
         h('textarea',{placeholder:t('给 Codex 发送消息…','Message Codex…'),'aria-label':t('对话消息','Message'),ref:input,rows:2,maxlength:32768,value:prompt.value,
-          disabled:!installed.value||sending.value||loading.value||!uid(),onInput:e=>{prompt.value=e.target.value;resizeInput();},onKeydown}),
+          disabled:!installed.value||sending.value||loading.value||!uid()||mismatch.value&&!prompt.value,onInput:e=>{prompt.value=e.target.value;resizeInput();},onKeydown}),
         box('composer-bottom',[
           h('label',{class:'edit-switch'},[h('input',{type:'checkbox',checked:writable.value,disabled:locked,onChange:e=>writable.value=e.target.checked}),t('本轮允许修改文件','Allow edits this turn')]),
           running.value?btn(stopping.value?t('停止中…','Stopping…'):t('停止回复','Stop'),stop,'mini danger',stopping.value):btn(sending.value?t('连接中…','Connecting…'):t('发送 ↑','Send ↑'),send,'primary send-chat',locked||!!elsewhere.value||!prompt.value.trim())
@@ -247,7 +286,9 @@ function createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,c
       box('chat-layout',[
         panel.value?h('button',{class:'thread-mask','aria-label':t('关闭历史记录','Close history'),onClick:()=>panel.value=false}):null,
         history(),box('card chat-surface',[
-          projectBar(),box('chat-flow',[thread()],{ref:feed,onScroll:e=>{const el=e.target;stick=el.scrollHeight-el.scrollTop-el.clientHeight<75;}}),chatControls()])])];
+          projectBar(),box('model-strip',[
+            h('span',{title:profile.value?.baseUrl||''},[t('当前模型：','Model: '),h('strong',profile.value?profile.value.name+' · '+profile.value.model:t('Codex 默认','Codex default'))]),
+            tiny(t('模型设置','Providers'),()=>navigate('settings'),sending.value,'text')]),box('chat-flow',[thread()],{ref:feed,onScroll:e=>{const el=e.target;stick=el.scrollHeight-el.scrollTop-el.clientHeight<75;}}),chatControls()])])];
   }
   return {chat,directories,newChat};
 }

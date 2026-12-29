@@ -1,4 +1,4 @@
-// Codex NAS 1.2 — Vue runtime adaptation of the dsh navigation and views.
+// Codex NAS 1.3 — Vue runtime adaptation of the dsh navigation and views.
 // Original layout: shuangji66/dsh, Apache-2.0. See app/licenses/dsh-NOTICE.txt.
 // Only trusted, bundled symbols contain markup. All server values use Vue text nodes.
 (() => {
@@ -94,7 +94,7 @@
           disposeTerminal(); plugins.value=[]; logs.value=[]; ++pluginSerial;loadingPlugins.value=false;
           activeUID=data.uid; selected.value=read('workspace:'+activeUID,'default');
         }
-        if(!data.workspaces.includes(selected.value)) selected.value='default';
+        if(!data.workspaces.includes(selected.value))selectSpace('default');
         if(attachedID.value && data.session?.id!==attachedID.value)disposeTerminal();
         info.value=data; stamp=Date.now(); timer.value=stamp; fault.value='';
         if(finished)noticeFor(data.installed?t('Codex 安装完成','Codex installed'):data.installError||t('安装失败','Install failed'),!data.installed);
@@ -153,7 +153,7 @@
       act(async()=>{await api('install','POST');closeModal();noticeFor(t('下载已开始，可在概览查看安装状态。','Download started. Check Overview for status.'));});
     }
     async function launch(mode,workspace=selected.value){
-      const result=await api('session','POST',{mode,workspace});
+      const result=await api('session','POST',{mode,workspace,profileId:mode==='codex'?(info.value?.models?.active||''):''});
       ++serial;info.value.session=result;stamp=Date.now();
       if(page.value!=='terminal'){page.value='terminal';if(main.value)main.value.scrollTop=0;}
       await attach(result.id);
@@ -346,6 +346,7 @@
       const tone=!valid||low==null?'':value<low?' good':value<high?' warn':' bad';
       return box('metric',[box('metric-key',key),box('mono metric-val'+tone,valid?fmt(value):'—')]);
     }
+    const models=createModelSettings({api,page,info,t,box,btn,tiny,sub,group,chip,mono,icon,noticeFor,refresh});
     const studio=createCodexStudio({api,info,page,t,icon,box,btn,tiny,header,group,sub,chip,mono,noticeFor,selected,selectSpace,workspaces,navigate,refresh,start,openModal,installed,active,busy});
     function overview(){
       const s=info.value, x=active.value?session.value:null, auth=!!s?.hasAuthFile;
@@ -368,11 +369,11 @@
             box('rows',[
               version(t('Codex 服务版本','Codex CLI'),s?(req?idleStatus:s.release):'—',()=>openModal('runtime')),
               version(t('控制台版本','Console'),s?.version||'—',()=>openModal('about')),
-              row(t('运行架构','Platform'),mono('Linux x86_64'))
+              row(t('当前模型','Current model'),btn(models.current.value?.model||t('Codex 默认','Codex default'),()=>navigate('settings'),'text version model-link'))
             ]),s?.installError?h('p',{class:'bad small'},s.installError):null,
             wait?box('progress',box('indeterminate',''),{role:'progressbar','aria-label':t('安装中','Installing')}):null,
             box('version-action',[req?installButton():group(tiny(t('进入终端','Terminal'),openTerminal),tiny(t('网页对话','Web chat'),()=>navigate('chat'),false,'primary'))])),
-          card(pair(t('OpenAI 账号','OpenAI account'),t('使用设备验证码登录 Codex','Sign in to Codex with a device code'),account),
+          models.current.value?card(pair(t('第三方模型','Custom provider'),t('仅用于当前管理员的 Codex','For the current administrator'),tiny(t('管理','Manage'),()=>navigate('settings'))),box('account',[box('avatar',[icon('globe')]),box('account-text',[h('strong',models.current.value.name),sub(models.current.value.baseUrl),sub(t('已启用 · 无需设备登录','Enabled · No device login required'))])])):card(pair(t('OpenAI 账号','OpenAI account'),t('使用设备验证码登录 Codex','Sign in to Codex with a device code'),account),
             box('account',[box('avatar',[icon('user')]),box('account-text',[
               h('strong',auth?t('已保存登录配置','Login configuration saved'):t('未检测到登录配置','No saved login')),
               sub(auth?t('实际登录状态以 Codex 为准。','Check your active login in Codex.'):req?t('请先安装 Codex 运行时。','Install the runtime to sign in.'):x?t('请先结束当前会话。','End the current session first.'):t('登录时请勿分享验证码。','Keep your device code private.'))])])),
@@ -387,7 +388,7 @@
     }
     function settings(){
       const block=(name,...items)=>card(h('h2',{class:'divider'},name),...items);
-      return [header('settings',[tiny(t('关于','About'),()=>openModal('about')),tiny(t('保存','Save'),persist,!info.value)]),
+      return [header('settings',[tiny(t('关于','About'),()=>openModal('about')),tiny(t('保存偏好','Save preferences'),persist,!info.value)]),models.settings(),
         box('grid two fade',[
           block(t('控制台','Console'),field('theme',t('外观主题','Theme'),themes,nameTheme),field('lang',t('界面语言','Language'),languages,nameLang)),
           block(t('终端','Terminal'),field('font',t('字体大小','Font size'),['12','13','14','15','16','18'],x=>x+' px'),field('blink',t('光标闪烁','Blink cursor'),['true','false'],v=>v==='true'?t('开启','On'):t('关闭','Off'))),
@@ -424,7 +425,7 @@
       const lead=box('terminal-empty',[icon('terminal'),h('strong',summary),
         installed.value?group(mono(x?.active?x.workspace:selected.value),!x?.active?tiny(t('切换目录','Directories'),()=>navigate('directory')):null):null,
         group(...(!installed.value?[installButton()]:x?.active?[btn(t('重连','Reconnect'),reconnect,'primary',pending)]:[
-          runButton(),!info.value?.hasAuthFile?btn(t('设备登录','Sign in'),()=>start('login'),'',busy.value):null,
+          runButton(),!models.current.value&&!info.value?.hasAuthFile?btn(t('设备登录','Sign in'),()=>start('login'),'',busy.value):null,
           x?.mode==='codex'?btn(t('回看','Replay'),reconnect):null]))]);
       return [box('term-inner',[header('terminal',controls),
         box('card terminal-box',[

@@ -15,6 +15,12 @@ REPO = 'JaxSupero/codex-fnos'
 API = 'api.github.com'
 UPLOADS = 'uploads.github.com'
 RELEASES = f'/repos/{REPO}/releases'
+CHANGELOG = Path(__file__).resolve().parents[1] / 'CHANGELOG.md'
+HISTORICAL_DRAFTS = (
+    (501657936, 'debug-v1.1.0-52415915123-1', 'b2b64318631d9e3ab4dfffb5a2550c459d72a696'),
+    (501679739, 'debug-v1.1.1-52419579244-1', '6b7988977e67280e7aaebcf33d1188ca2534f2ce'),
+    (501744270, 'debug-v1.2.0-52430079242-1', '4f5bdf816fefda7932e789c4ee417921406c6873'),
+)
 
 
 def require(ok, message):
@@ -43,11 +49,11 @@ def package(path):
     return version, {filename: data, 'SHA256SUMS.txt': f'{digest}  {filename}\n'.encode()}
 
 
-def github(host, method, path, body=None, mime='application/json'):
+def github(host, method, path, body=None, mime='application/json', *, timeout=75):
     # Use fixed GitHub hosts; never forward the authorization header on redirects.
     token = os.getenv('GH_TOKEN') or os.getenv('GITHUB_TOKEN')
     require(token, 'GitHub authentication required. In Actions this is supplied automatically.')
-    conn = http.client.HTTPSConnection(host, timeout=75)
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
     try:
         conn.request(method, path, body=body, headers={
             'Authorization': 'Bearer ' + token, 'User-Agent': 'codex-fnos-build',
@@ -60,11 +66,62 @@ def github(host, method, path, body=None, mime='application/json'):
         conn.close()
 
 
+def release_notes(version):
+    text = CHANGELOG.read_text(encoding='utf-8')
+    matches = []
+    # Only an exact `## x.y.z` heading matches. Stop at the next H1 or H2.
+    for section in re.split(r'(?m)(?=^ {0,3}#{1,2}(?:[ \t]|$))', text):
+        heading, _, body = section.partition('\n')
+        if heading.strip() == f'## {version}':
+            matches.append(body.strip())
+    require(len(matches) == 1 and matches[0], f'Expected one nonempty CHANGELOG.md section: ## {version}')
+    return f'## 更新日志 · {version}\n\n{matches[0]}'
+
+
+def debug_body(commit):
+    return f'仅供本地调试，请勿发布或分发。\n\nSource: `{commit}` · `fnpack --nosign`\n\n校验：`sha256sum -c SHA256SUMS.txt`'
+
+
+def matches_draft(item, rid, tag, commit):
+    return (item.get('id') == rid and item.get('draft') is True and item.get('tag_name') == tag
+            and item.get('target_commitish') == commit
+            and (item.get('author') or {}).get('login') == 'github-actions[bot]')
+
+
+def backfill_notes(version):
+    if not (version == '1.3.0' and os.getenv('GITHUB_ACTIONS') == 'true'
+            and os.getenv('GITHUB_REPOSITORY') == REPO and os.getenv('GITHUB_REF') == 'refs/heads/main'
+            and os.getenv('GITHUB_WORKFLOW_REF') == f'{REPO}/.github/workflows/sync-fpk.yml@refs/heads/main'):
+        return
+    for rid, tag, commit in HISTORICAL_DRAFTS:
+        path = f'{RELEASES}/{rid}'
+        try:
+            item = github(API, 'GET', path, timeout=10)
+            if not matches_draft(item, rid, tag, commit):
+                print(f'::warning::Skipping historical draft {rid}: metadata mismatch.')
+                continue
+            body = item.get('body') or ''
+            if '更新日志' in body:
+                continue
+            if body != debug_body(commit):
+                print(f'::warning::Skipping historical draft {rid}: original body changed.')
+                continue
+            old_version = tag.removeprefix('debug-v').split('-', 1)[0]
+            updated = body + '\n\n' + release_notes(old_version)
+            github(API, 'PATCH', path, json.dumps({'body': updated}).encode(), timeout=10)
+            saved = github(API, 'GET', path, timeout=10)
+            if not matches_draft(saved, rid, tag, commit) or saved.get('body') != updated:
+                print(f'::warning::Could not verify notes for historical draft {rid}.')
+        except (SystemExit, Exception):
+            # github() raises SystemExit for HTTP errors. Never log response data or fail the new build.
+            print(f'::warning::Could not complete release notes backfill for historical draft {rid}.')
+
+
 def sync(version, files, commit, run):
     tag = f'debug-v{version}-{run}'
     meta = dict(tag_name=tag, target_commitish=commit, name=f'Codex NAS {version} · x86_64 · {run} (local debug)',
                 draft=True, prerelease=True,
-                body=f'仅供本地调试，请勿发布或分发。\n\nSource: `{commit}` · `fnpack --nosign`\n\n校验：`sha256sum -c SHA256SUMS.txt`')
+                body=debug_body(commit) + '\n\n' + release_notes(version))
     created = github(API, 'POST', RELEASES, json.dumps(meta).encode())
     rid = created['id']
     require(isinstance(rid, int) and created.get('draft') is True, 'Expected an unpublished draft')
@@ -76,11 +133,13 @@ def sync(version, files, commit, run):
         require(asset.get('state') == 'uploaded', 'Upload incomplete: ' + name)
     saved = github(API, 'GET', f'{RELEASES}/{rid}')
     require(saved.get('draft') is True and saved.get('tag_name') == tag, 'Draft verification failed')
+    require(saved.get('body') == meta['body'], 'Draft release notes verification failed')
     assets = {a['name']: a for a in saved['assets']}
     for name, data in files.items():
         item = assets.get(name, {})
         require(item.get('state') == 'uploaded' and item.get('size') == len(data), 'Size mismatch: ' + name)
         require(item.get('digest') == 'sha256:' + hashlib.sha256(data).hexdigest(), 'GitHub digest mismatch: ' + name)
+    backfill_notes(version)
     return f'https://github.com/{REPO}/releases', tag
 
 

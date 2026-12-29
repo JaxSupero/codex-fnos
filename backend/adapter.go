@@ -34,7 +34,7 @@ type codexPipe struct {
 }
 
 // One private app-server per turn. The console already runs as the non-root app user.
-func runCodexTurn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt string, writable bool, emit func(kind, value string)) (err error) {
+func (m modelLaunch) turn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt string, writable bool, emit func(kind, value string)) (err error) {
 	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) == "/" || !filepath.IsAbs(home) || !filepath.IsAbs(runtimeDir) {
 		return errors.New("Codex 工作目录无效")
 	}
@@ -51,8 +51,10 @@ func runCodexTurn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt s
 	}()
 	child, stop := context.WithCancel(ctx)
 	defer stop()
-	cmd := exec.CommandContext(child, filepath.Join(runtimeDir, "bin", "codex"), "app-server", "--stdio", "-c", `cli_auth_credentials_store="file"`)
-	cmd.Dir, cmd.Env = cwd, codexEnv(home, runtimeDir)
+	args := []string{"app-server", "--stdio", "-c", `cli_auth_credentials_store="file"`}
+	args = append(args, m.flags()...)
+	cmd := exec.CommandContext(child, filepath.Join(runtimeDir, "bin", "codex"), args...)
+	cmd.Dir, cmd.Env = cwd, m.env(home, runtimeDir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -85,7 +87,7 @@ func runCodexTurn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt s
 
 	p := &codexPipe{ctx: ctx, in: json.NewEncoder(stdin), out: bufio.NewScanner(stdout)}
 	p.out.Buffer(make([]byte, 64<<10), 16<<20)
-	init := codexObject{"clientInfo": codexObject{"name": "fnos_codex_console", "version": "1.2.0"}, "capabilities": codexObject{"explicitGatewayOauth": true}}
+	init := codexObject{"clientInfo": codexObject{"name": "fnos_codex_console", "version": version}, "capabilities": codexObject{"explicitGatewayOauth": true}}
 	if err := p.call(1, "initialize", init, nil); err != nil {
 		return err
 	}
@@ -102,15 +104,19 @@ func runCodexTurn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt s
 		params["config"] = codexObject{"sandbox_workspace_write": codexObject{"network_access": false, "writable_roots": []string{}, "exclude_slash_tmp": true, "exclude_tmpdir_env_var": true}}
 	}
 	params["sandbox"] = mode
+	if m.profile.ID != "" {
+		params["model"] = m.profile.Model
+		params["modelProvider"] = providerID
+	}
 	method := "thread/start"
 	if threadID != "" {
 		method = "thread/resume"
 		params["threadId"], params["excludeTurns"] = threadID, true
 	}
 	var opened struct {
-		Thread                                 struct{ ID string }
-		Cwd, ApprovalPolicy, ApprovalsReviewer string
-		Sandbox                                struct {
+		Thread                                                       struct{ ID string }
+		Cwd, ApprovalPolicy, ApprovalsReviewer, Model, ModelProvider string
+		Sandbox                                                      struct {
 			Type          string
 			NetworkAccess bool
 			WritableRoots []string
@@ -118,6 +124,9 @@ func runCodexTurn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt s
 	}
 	if err := p.call(2, method, params, &opened); err != nil {
 		return err
+	}
+	if m.profile.ID != "" && (opened.Model != m.profile.Model || opened.ModelProvider != providerID) {
+		return errors.New("Codex 未启用所选模型，已停止，请检查模型 ID 和兼容性")
 	}
 	id := opened.Thread.ID
 	if !codexThreadID.MatchString(id) || (threadID != "" && id != threadID) {
@@ -129,10 +138,17 @@ func runCodexTurn(ctx context.Context, home, runtimeDir, cwd, threadID, prompt s
 	}
 	emit("thread", id)
 	var started struct{ Turn codexTurn }
-	if err := p.call(3, "turn/start", codexObject{
+	params = codexObject{
 		"threadId": id, "cwd": cwd, "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandboxPolicy": policy,
 		"input": []codexObject{{"type": "text", "text": prompt}},
-	}, &started); err != nil {
+	}
+	if m.profile.ID != "" {
+		params["model"] = m.profile.Model
+		if m.profile.Effort != "" {
+			params["effort"] = m.profile.Effort
+		}
+	}
+	if err := p.call(3, "turn/start", params, &started); err != nil {
 		return err
 	}
 	return p.stream(id, started.Turn, emit)
@@ -313,7 +329,7 @@ func codexFailure(raw json.RawMessage, resuming bool) error {
 	}
 	switch {
 	case has("401", "403", "unauthorized", "authentication", "credentials", "not logged", "login", "sign in", "api key", "api_key", "access token"):
-		return errors.New("Codex 登录无效或没有权限，请重新登录")
+		return errors.New("模型服务认证失败或无权限。第三方模型请检查 API Key 和模型权限；默认服务请重新登录")
 	case has("contextwindowexceeded", "context window"):
 		return errors.New("对话内容过长，请新建对话")
 	case has("429", "limitexceeded", "usage limit", "rate limit", "rate_limit", "quota", "budgetexceeded"):

@@ -44,7 +44,10 @@ type terminalPeer struct {
 
 func (s *session) snapshot() sessionInfo { s.mu.Lock(); defer s.mu.Unlock(); return s.info }
 
-func newSession(uid, mode, name, work, home, runtimeDir string, ended func(int)) (*session, error) {
+func newSession(uid, mode, name, work, home, runtimeDir string, model modelLaunch, ended func(int)) (*session, error) {
+	if mode != "codex" {
+		model = modelLaunch{}
+	}
 	var key [16]byte
 	if _, err := rand.Read(key[:]); err != nil {
 		return nil, err
@@ -52,6 +55,7 @@ func newSession(uid, mode, name, work, home, runtimeDir string, ended func(int))
 	args := []string{"-c", `cli_auth_credentials_store="file"`}
 	switch mode {
 	case "codex":
+		args = append(args, model.flags()...)
 		args = append(args, "--sandbox", "workspace-write", "--ask-for-approval", "on-request", "--no-alt-screen")
 	case "login":
 		args = append(args, "login", "--device-auth")
@@ -63,11 +67,14 @@ func newSession(uid, mode, name, work, home, runtimeDir string, ended func(int))
 	cmd := exec.Command(filepath.Join(runtimeDir, "bin", "codex"), args...)
 	cmd.Dir = work
 	// Do not inherit fnOS platform credentials or the host user's environment.
-	cmd.Env = codexEnv(home, runtimeDir)
+	cmd.Env = model.env(home, runtimeDir)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 100})
 	if err != nil {
 		return nil, err
 	}
+	// The child has its own copy. A detached or finished session must not
+	// retain a provider credential in the parent exec.Cmd or its replay state.
+	cmd.Env = nil
 	s := &session{uid: uid, info: sessionInfo{ID: hex.EncodeToString(key[:]), Mode: mode, Workspace: name, Active: true}, cmd: cmd, tty: f, done: make(chan struct{})}
 	s.stats = monitorProcess(cmd.Process.Pid)
 	drain := make(chan struct{})

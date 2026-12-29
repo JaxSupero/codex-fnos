@@ -56,7 +56,7 @@ func TestPTY(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "bin/codex"), []byte("#!/bin/sh\nprintf 'fixture-ready\\n'; read answer; printf 'received:%s\\n' \"$answer\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := newSession("1000", "codex", "default", root, root, root, func(int) {})
+	s, err := newSession("1000", "codex", "default", root, root, root, modelLaunch{}, func(int) {})
 	if err != nil {
 		t.Fatal(err)
 	}

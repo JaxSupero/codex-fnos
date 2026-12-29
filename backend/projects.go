@@ -130,6 +130,14 @@ func (a *console) projectAPI(w http.ResponseWriter, r *http.Request, uid string)
 			return
 		}
 	}
+	if r.Method == http.MethodDelete {
+		a.activityMu.Lock()
+		defer a.activityMu.Unlock()
+		if a.workspaceBusy(uid, p) {
+			issue(w, 409, "目录使用中，请先结束终端或停止对话回复")
+			return
+		}
+	}
 	a.bookmarkMu.Lock()
 	defer a.bookmarkMu.Unlock()
 	paths, err := readBookmarks(home)

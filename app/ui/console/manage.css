@@ -1,0 +1,21 @@
+/* Model settings and reversible workspace actions, matching the console theme. */
+.profiles,.recycle{padding:18px 20px;overflow-wrap:anywhere}
+.profiles .project-title .icon{color:var(--brand)}
+.profiles>.muted,.recycle>.muted{line-height:1.65;margin:6px 0 12px}
+.profile-row,.bin-row,.model-strip{display:flex;align-items:center;min-width:0;gap:12px;justify-content:space-between}
+.profile-row,.bin-row{border-top:1px solid var(--line);padding:14px 0;flex-wrap:wrap;font-size:14px}
+.profile-row:last-of-type,.bin-row:last-child{padding-bottom:2px}
+.profile-icon{display:grid;place-items:center;background:var(--soft);color:var(--muted);width:36px;height:36px;border-radius:10px;flex:none}
+.enabled .profile-icon,.model-hint{background:var(--tint);color:var(--brand)}
+.profile-text{flex:1 1 180px;min-width:0}.profile-text .mono{font-size:13px;margin-top:5px}.profile-row>.actions{margin-left:auto;justify-content:flex-end}
+.profile-dialog{width:510px}.profile-dialog .dialog-body{gap:12px}.profile-dialog .field{margin:0;gap:5px;grid-template-columns:minmax(0,1fr)}
+.profile-dialog .input:disabled{opacity:.6;background:var(--soft)}.profile-dialog .muted{margin:0;line-height:1.55}
+.profile-dialog .mono,.remove-target{overflow-wrap:anywhere}.profile-dialog .dialog-foot{margin-top:0}.model-hint,.remove-target{padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.55;color:var(--ink)}.remove-target{background:var(--soft)}
+.profile-dialog .edit-switch{min-height:25px}.model-strip{padding:6px 16px;background:var(--soft);font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);flex:none}
+.model-strip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.model-strip .btn.text{flex:none;color:var(--accent);font-size:12px;padding:0 4px;height:25px}.dark .model-strip .btn.text{color:#abaaee}
+.model-strip strong{color:var(--ink);font-weight:500}.btn.model-link,.account-text{min-width:0;max-width:100%;overflow-wrap:anywhere;text-align:left}.account-text{overflow:hidden}
+.settings .profile-dialog .field select,.profile-dialog .input{max-width:100%}.chat-write .studio-banner{line-height:1.55}
+.card.directory .dir-actions{flex-wrap:wrap;gap:8px}.bin-row .mono{font-size:13px;overflow-wrap:anywhere}
+@media(max-width:639px){.profiles,.recycle{padding:15px}.profile-row{gap:10px}.profile-icon{width:32px;height:32px}.profile-text{flex-basis:170px}.profile-dialog .dialog-body{padding:16px;gap:10px}.profile-dialog .x{top:16px;right:16px}.profile-dialog h2{font-size:17px}.model-strip{padding:4px 9px}.profile-row>.actions{gap:6px}.directory .bar .btn.mini{padding:0 9px}.profile-dialog .input{padding:9px 11px}}
+@media(max-width:380px){.directory .bar .btn.mini,.profiles .project-title .btn{padding:0 7px}.directory .bar{gap:6px}.directory .bar h1{gap:4px}.profiles .project-title .icon{display:none}.profiles .project-title{gap:6px}.chat-write .studio-banner{margin-bottom:4px;padding:4px 8px}}
+@media(max-height:530px){.model-strip{padding:1px 10px}.chat-project{padding-block:4px}.profile-dialog .field input{padding-block:7px}}

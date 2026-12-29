@@ -32,13 +32,15 @@ type chatMessage struct {
 	Text string `json:"text"`
 }
 type chatSummary struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Workspace string `json:"workspace"`
-	Updated   int64  `json:"updated"`
-	Running   bool   `json:"running"`
-	Writable  bool   `json:"writable"`
-	Rev       int64  `json:"rev"`
+	ProfileID  string `json:"profileId,omitempty"`
+	ModelLabel string `json:"modelLabel,omitempty"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Workspace  string `json:"workspace"`
+	Updated    int64  `json:"updated"`
+	Running    bool   `json:"running"`
+	Writable   bool   `json:"writable"`
+	Rev        int64  `json:"rev"`
 }
 type chatView struct {
 	chatSummary
@@ -149,7 +151,7 @@ func (c *chatStore) list(w http.ResponseWriter, dir, uid string) {
 			continue
 		}
 		var summary chatSummary
-		header := map[string]any{"id": &summary.ID, "workspace": &summary.Workspace, "updated": &summary.Updated, "title": &summary.Title, "writable": &summary.Writable, "rev": &summary.Rev}
+		header := map[string]any{"profileId": &summary.ProfileID, "modelLabel": &summary.ModelLabel, "id": &summary.ID, "workspace": &summary.Workspace, "updated": &summary.Updated, "title": &summary.Title, "writable": &summary.Writable, "rev": &summary.Rev}
 		for err == nil && d.More() {
 			k, e := d.Token()
 			if e != nil {
@@ -253,9 +255,9 @@ func (a *console) chatAPI(w http.ResponseWriter, r *http.Request, uid, route, ru
 		reply(w, 200, map[string]bool{"ok": true})
 	case route == "/api/chat" && r.Method == "POST":
 		var in struct {
-			ID, Workspace, Prompt string
-			Writable              bool
-			Rev                   int64
+			ID, Workspace, Prompt, ProfileID string
+			Writable                         bool
+			Rev                              int64
 		}
 		if !decode(w, r, &in) {
 			return
@@ -270,6 +272,8 @@ func (a *console) chatAPI(w http.ResponseWriter, r *http.Request, uid, route, ru
 		}
 		ctx, done := context.WithTimeout(r.Context(), 10*time.Second)
 		defer done()
+		a.activityMu.Lock()
+		defer a.activityMu.Unlock()
 		cwd, err := workspaceDir(ctx, uid, home, root, in.Workspace, in.Writable)
 		if err != nil {
 			issue(w, 403, err.Error())
@@ -294,6 +298,10 @@ func (a *console) chatAPI(w http.ResponseWriter, r *http.Request, uid, route, ru
 			}
 			if rec.Rev != in.Rev {
 				issue(w, 409, "对话已在其他页面更新，请重新打开这条对话")
+				return
+			}
+			if rec.ProfileID != in.ProfileID {
+				issue(w, 409, "该对话使用了其他模型配置，请切回原配置或新建对话")
 				return
 			}
 			if rec.Workspace != in.Workspace {
@@ -331,6 +339,15 @@ func (a *console) chatAPI(w http.ResponseWriter, r *http.Request, uid, route, ru
 			}
 			rec.Title = string(text)
 		}
+		model, launchHome, err := prepareModel(home, uid, in.ProfileID)
+		if err != nil {
+			issue(w, 409, err.Error())
+			return
+		}
+		rec.ProfileID = model.profile.ID
+		if rec.ProfileID != "" {
+			rec.ModelLabel = model.profile.Model
+		}
 		rec.Writable = in.Writable
 		rec.Running = true
 		rec.Status = "正在连接 Codex"
@@ -349,7 +366,7 @@ func (a *console) chatAPI(w http.ResponseWriter, r *http.Request, uid, route, ru
 		j := &chatJob{rec: rec, cancel: cancel}
 		c.jobs[uid] = j
 		c.wg.Add(1)
-		go c.execute(runCtx, j, uid, dir, home, runtimeDir, cwd, in.Prompt)
+		go c.execute(runCtx, j, uid, dir, launchHome, runtimeDir, cwd, in.Prompt, model)
 		// Serialize while locked, before this job can change its response buffer.
 		reply(w, 202, rec.chatView)
 	default:
@@ -357,7 +374,7 @@ func (a *console) chatAPI(w http.ResponseWriter, r *http.Request, uid, route, ru
 	}
 }
 
-func (c *chatStore) execute(ctx context.Context, j *chatJob, uid, dir, home, runtimeDir, cwd, prompt string) {
+func (c *chatStore) execute(ctx context.Context, j *chatJob, uid, dir, home, runtimeDir, cwd, prompt string, model modelLaunch) {
 	defer c.wg.Done()
 	defer j.cancel()
 	c.mu.Lock()
@@ -367,7 +384,7 @@ func (c *chatStore) execute(ctx context.Context, j *chatJob, uid, dir, home, run
 	writable := j.rec.Writable
 	c.mu.Unlock()
 	if runner == nil {
-		runner = runCodexTurn
+		runner = model.turn
 	}
 	var stoppedFor string
 	emit := func(kind, value string) {

@@ -17,11 +17,14 @@ import (
 )
 
 const prefix = "/app/codex-nas"
-const version = "1.2.0"
+const version = "1.3.0"
 
 var workspaceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`)
 
 type console struct {
+	// Serialize the final workspace check and launch with delete, restore, and
+	// provider changes. The mutex is never held while a model generates a reply.
+	activityMu   sync.Mutex
 	chats        chatStore
 	bookmarkMu   sync.Mutex
 	guard        pageGuard
@@ -98,7 +101,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if route == "/api/chat" && r.Method == "POST" {
 		limit = 128 << 10
 	}
-	if route == "/api/paths" || route == "/api/session" {
+	if route == "/api/paths" || route == "/api/session" || route == "/api/models" {
 		limit = 16 << 10
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
@@ -142,11 +145,17 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			name = strings.TrimPrefix(p, "/static/")
 		}
 		switch name {
-		case "index.html", "console.css", "console.js", "icons.js", "studio.js", "studio.css", "vendor/trim.js", "vendor/vue.runtime.global.prod.js", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-fit.js":
+		case "index.html", "console.css", "console.js", "icons.js", "models.js", "manage.css", "studio.js", "studio.css", "vendor/trim.js", "vendor/vue.runtime.global.prod.js", "vendor/xterm.js", "vendor/xterm.css", "vendor/addon-fit.js":
 			http.ServeFile(w, r, filepath.Join(a.assets, name))
 		default:
 			issue(w, 404, "资源不存在")
 		}
+	case (p == "/api/models" && (r.Method == "POST" || r.Method == "DELETE")) || (p == "/api/models/select" && r.Method == "POST"):
+		a.modelAPI(w, r, uid, p)
+	case (p == "/api/workspaces" && r.Method == "DELETE") || (p == "/api/workspaces/restore" && r.Method == "POST"):
+		a.activityMu.Lock()
+		defer a.activityMu.Unlock()
+		a.trashAPI(w, r, uid)
 	case p == "/api/chat" || p == "/api/chats" || p == "/api/chat/stop":
 		a.chatAPI(w, r, uid, p, runtimeDir)
 	case (p == "/api/roots" && r.Method == "GET") || (p == "/api/paths" && (r.Method == "POST" || r.Method == "DELETE")):
@@ -179,13 +188,29 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		names = append(names, paths...)
-		runningChat := a.chats.active(uid)
+		trash, err := trashedNames(work)
+		if err != nil {
+			issue(w, 500, err.Error())
+			return
+		}
+		db, err := readModels(home)
+		if err != nil {
+			issue(w, 500, err.Error())
+			return
+		}
+		a.chats.mu.Lock()
+		runningChat, runningSpace := "", ""
+		if j := a.chats.jobs[uid]; j != nil {
+			runningChat, runningSpace = j.rec.ID, j.rec.Workspace
+		}
+		a.chats.mu.Unlock()
 		st, statErr := os.Lstat(filepath.Join(home, ".codex", "auth.json"))
 		hasAuthFile := statErr == nil && st.Mode().IsRegular()
 		a.mu.Lock()
 		s := a.current
 		v := map[string]any{
-			"activeChat": runningChat, "workspaceRoot": work,
+			"activeChat": runningChat, "activeWorkspace": runningSpace, "workspaceRoot": work,
+			"models": db.public(), "trash": trash,
 			"version": version, "release": release, "installed": runtimeInstalled(runtimeDir),
 			"installing": a.installing, "installError": a.installErr, "workspaces": names,
 			"uid": uid, "username": r.Header.Get("X-Trim-Username"), "hasAuthFile": hasAuthFile,
@@ -241,6 +266,12 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, root, err := a.userPaths(uid)
 		if err != nil {
 			issue(w, 500, "无法准备应用私有目录")
+			return
+		}
+		a.activityMu.Lock()
+		defer a.activityMu.Unlock()
+		if nameInTrash(root, in.Name) {
+			issue(w, 409, "回收站已有同名工作区，请先恢复，或使用其他名称")
 			return
 		}
 		if err = os.Mkdir(filepath.Join(root, in.Name), 0700); err != nil {
@@ -299,7 +330,7 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runtimeDir string) {
-	var in struct{ Mode, Workspace string }
+	var in struct{ Mode, Workspace, ProfileID string }
 	if !decode(w, r, &in) {
 		return
 	}
@@ -325,10 +356,20 @@ func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runt
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	a.activityMu.Lock()
+	defer a.activityMu.Unlock()
 	work, err := workspaceDir(ctx, uid, home, root, in.Workspace, true)
 	if err != nil {
 		issue(w, 403, err.Error())
 		return
+	}
+	var model modelLaunch
+	if in.Mode == "codex" {
+		model, home, err = prepareModel(home, uid, in.ProfileID)
+		if err != nil {
+			issue(w, 409, err.Error())
+			return
+		}
 	}
 	a.mu.Lock()
 	if a.ctx.Err() != nil {
@@ -341,7 +382,7 @@ func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runt
 		issue(w, 409, "已有运行中的会话，请先结束再切换")
 		return
 	}
-	s, err := newSession(uid, in.Mode, in.Workspace, work, home, runtimeDir, func(code int) { a.event(uid, fmt.Sprintf("%s 会话退出（%d）", in.Mode, code)) })
+	s, err := newSession(uid, in.Mode, in.Workspace, work, home, runtimeDir, model, func(code int) { a.event(uid, fmt.Sprintf("%s 会话退出（%d）", in.Mode, code)) })
 	if err == nil {
 		a.current = s
 	}
@@ -353,4 +394,21 @@ func (a *console) startSession(w http.ResponseWriter, r *http.Request, uid, runt
 	}
 	a.event(uid, "已开启 "+in.Mode+" 会话")
 	reply(w, 201, s.snapshot())
+}
+
+// Empty name tests all workspaces of this administrator (provider changes).
+func (a *console) workspaceBusy(uid, name string) bool {
+	a.mu.Lock()
+	s := a.current
+	a.mu.Unlock()
+	if s != nil && s.uid == uid {
+		x := s.snapshot()
+		if x.Active && (name == "" || x.Workspace == name) {
+			return true
+		}
+	}
+	a.chats.mu.Lock()
+	defer a.chats.mu.Unlock()
+	j := a.chats.jobs[uid]
+	return j != nil && (name == "" || j.rec.Workspace == name)
 }

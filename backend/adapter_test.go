@@ -84,7 +84,7 @@ send '{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"tu-1"
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var events []string
-			err := runCodexTurn(ctx, home, rt, cwd, tc.id, prompt, tc.write, func(k, v string) { events = append(events, k+":"+v) })
+			err := (modelLaunch{}).turn(ctx, home, rt, cwd, tc.id, prompt, tc.write, func(k, v string) { events = append(events, k+":"+v) })
 			if err != nil || !reflect.DeepEqual(events, []string{"thread:th-1", "delta:你", "status:正在使用工具", "delta:好", "delta:！", "delta:再见"}) {
 				t.Fatalf("events %q, err %v", events, err)
 			}
@@ -142,7 +142,7 @@ func TestCodexAdapterRequests(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var text string
-	err := runCodexTurn(ctx, home, rt, cwd, "", "test", false, func(k, v string) {
+	err := (modelLaunch{}).turn(ctx, home, rt, cwd, "", "test", false, func(k, v string) {
 		if k == "delta" {
 			text += v
 		}
@@ -180,7 +180,7 @@ func TestCodexAdapterErrors(t *testing.T) {
 			home, rt, cwd := fakeCodexServer(t, tc.script)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			err := runCodexTurn(ctx, home, rt, cwd, "th-1", "private", false, func(k, v string) {
+			err := (modelLaunch{}).turn(ctx, home, rt, cwd, "th-1", "private", false, func(k, v string) {
 				if k != "thread" || v != "th-1" {
 					t.Errorf("unexpected event %q %q", k, v)
 				}
@@ -200,7 +200,7 @@ printf '%s' "$$" > "$HOME/pid"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var pid int
-	err := runCodexTurn(ctx, home, rt, cwd, "", "test", false, func(k, v string) {
+	err := (modelLaunch{}).turn(ctx, home, rt, cwd, "", "test", false, func(k, v string) {
 		if k != "delta" {
 			return
 		}
