@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,11 +17,12 @@ import (
 )
 
 const prefix = "/app/codex-nas"
-const version = "1.1.0"
+const version = "1.1.1"
 
 var workspaceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$`)
 
 type console struct {
+	guard        pageGuard
 	ctx          context.Context
 	data, assets string
 	mu           sync.Mutex
@@ -82,30 +81,6 @@ func adminUID(r *http.Request) string {
 	}
 	return strconv.FormatUint(uid, 10)
 }
-func sameOrigin(r *http.Request) bool {
-	v := r.Header.Values("Origin")
-	if len(v) != 1 {
-		return false
-	}
-	origin, err := url.Parse(v[0])
-	if err != nil || origin.User != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
-		return false
-	}
-	host := r.Host
-	if h := r.Header.Get("X-Forwarded-Host"); h != "" {
-		host = h
-	}
-	scheme := "https"
-	if r.TLS == nil {
-		scheme = "http"
-	}
-	if p := r.Header.Get("X-Forwarded-Proto"); p != "" {
-		scheme = p
-	} else {
-		scheme = origin.Scheme
-	} // Unix gateway can terminate either protocol.
-	return scheme == origin.Scheme && strings.EqualFold(host, origin.Host)
-}
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -140,9 +115,7 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p = strings.TrimPrefix(p, prefix)
 	}
 	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
-		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || mt != "application/json" || r.Header.Get("X-Codex-Request") != "1" || !sameOrigin(r) {
-			issue(w, 403, "拒绝跨站或无效写操作")
+		if !a.guard.unwrap(w, r, uid) {
 			return
 		}
 	}
@@ -164,6 +137,11 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			issue(w, 404, "资源不存在")
 		}
 	case r.Method == "GET" && p == "/api/state":
+		site := pageSite(r)
+		if r.URL.Query().Has("site") && !pageMatches(r, site) {
+			issue(w, 403, "[FN-SITE] 控制台页面来源不一致，请从飞牛桌面重新打开")
+			return
+		}
 		home, work, err := a.userPaths(uid)
 		if err != nil {
 			issue(w, 500, "无法准备应用私有目录")
@@ -190,6 +168,9 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"uid": uid, "username": r.Header.Get("X-Trim-Username"), "hasAuthFile": hasAuthFile,
 		}
 		a.mu.Unlock()
+		if site != "" {
+			v["csrf"] = a.guard.token(uid, site, pageSlot(time.Now()))
+		}
 		if s != nil && s.uid == uid {
 			v["session"] = s.state()
 		}
@@ -277,8 +258,8 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 		reply(w, 200, map[string][]string{"lines": lines})
 	case r.Method == "GET" && p == "/ws":
-		if !sameOrigin(r) {
-			issue(w, 403, "拒绝跨站终端连接")
+		if !pageMatches(r, pageSite(r)) {
+			issue(w, 403, "[FN-SITE] 拒绝跨站终端连接")
 			return
 		}
 		a.mu.Lock()
@@ -288,7 +269,7 @@ func (a *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			issue(w, 404, "会话不存在")
 			return
 		}
-		s.connect(w, r)
+		s.connect(w, r, &a.guard)
 	default:
 		issue(w, 404, "接口不存在")
 	}

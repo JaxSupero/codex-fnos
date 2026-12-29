@@ -57,12 +57,17 @@
     async function api(path,method='GET',body={}){
       const ctrl=new AbortController(), timeout=setTimeout(()=>ctrl.abort(),15000);
       try {
-        const options={method,cache:'no-store',redirect:'error',signal:ctrl.signal};
+        const options={method,mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal:ctrl.signal};
+        const site=location.origin;
         if(method!=='GET'){
-          options.headers={'Content-Type':'application/json','X-Codex-Request':'1'};
-          options.body=JSON.stringify(body);
+          // fnOS may drop custom request headers. The proof stays in memory
+          // and is returned only in the JSON body, never a URL or localStorage.
+          if(!info.value?.csrf) throw Error(t('[FN-PAGE] 请从飞牛桌面重新打开控制台。','[FN-PAGE] Reopen the console from fnOS.'));
+          options.headers={'Content-Type':'application/json'};
+          options.body=JSON.stringify({site,csrf:info.value.csrf,data:body});
         }
-        const res=await fetch(base+'/api/'+path,options);
+        const query=path==='state'?'?site='+encodeURIComponent(site):'';
+        const res=await fetch(base+'/api/'+path+query,options);
         let data;
         try{data=await res.json();}catch{throw Error(t('请重新登录飞牛后打开控制台。','Sign in to fnOS again.'));}
         if(!res.ok)throw Error(data.error||'HTTP '+res.status);
@@ -81,6 +86,7 @@
       try {
         const data=await api('state');
         if(id!==serial)return;
+        if(!data.csrf)throw Error(t('[FN-PAGE] 未收到页面校验码，请刷新控制台并确认网关保留查询参数。','[FN-PAGE] Refresh the console and check that the gateway preserves query parameters.'));
         const first=!info.value, switched=activeUID!==data.uid;
         if(switched&&!first){closeModal();query.value='';filter.value='all';}
         const finished=info.value?.installing && !data.installing;
@@ -181,7 +187,7 @@
     const send=payload=>{if(sock && sock.readyState===WebSocket.OPEN)sock.send(JSON.stringify(payload));};
     function redraw(){
       if(!fit||page.value!=='terminal'||!termEl.value?.clientWidth)return;
-      fit.fit(); send({type:'resize',cols:term.cols,rows:term.rows});
+      fit.fit(); if(link.value==='online')send({type:'resize',cols:term.cols,rows:term.rows});
     }
     function disposeTerminal(){
       stopRepeat();const old=sock; sock=null;old?.close();observer?.disconnect();
@@ -210,12 +216,24 @@
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(termEl.value);
       observer=new ResizeObserver(redraw);observer.observe(termEl.value);redraw();
       const scheme=location.protocol==='https:'?'wss:':'ws:';
-      const w=new WebSocket(scheme+'//'+location.host+base+'/ws?id='+encodeURIComponent(id));
+      const w=new WebSocket(scheme+'//'+location.host+base+'/ws?id='+encodeURIComponent(id)+'&site='+encodeURIComponent(location.origin));
       sock=w;w.binaryType='arraybuffer';term.onData(sendInput);
-      w.onopen=()=>{if(sock===w){link.value='online';redraw();if(page.value==='terminal'&&!matchMedia('(pointer: coarse)').matches)term.focus();}};
-      w.onmessage=e=>{if(sock===w && e.data instanceof ArrayBuffer)term.write(new Uint8Array(e.data));};
+      w.onopen=()=>{if(sock===w)send({type:'authorize',csrf:info.value?.csrf});};
+      w.onmessage=e=>{
+        if(sock!==w)return;
+        if(link.value==='pending'){
+          if(e.data!=='{"type":"ready"}'){w.close();return;}
+          link.value='online';redraw();
+          if(page.value==='terminal'&&!matchMedia('(pointer: coarse)').matches)term.focus();
+          return;
+        }
+        if(e.data instanceof ArrayBuffer)term.write(new Uint8Array(e.data));
+      };
       w.onerror=()=>{if(sock===w)noticeFor(t('终端连接失败，请检查网关 WebSocket。','Terminal connection failed. Check the WebSocket gateway.'),true);};
-      w.onclose=()=>{if(sock===w){link.value='offline';refresh();}};
+      w.onclose=e=>{if(sock===w){
+        if(e.code===1008)noticeFor(t('[FN-PAGE] 终端校验已失效，请刷新后重连。','[FN-PAGE] Refresh and reconnect.'),true);
+        link.value='offline';refresh();
+      }};
     }
     function insert(text){
       const id=modalTarget;closeModal();

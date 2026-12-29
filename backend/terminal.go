@@ -148,13 +148,28 @@ func (s *session) stop() {
 	}
 }
 
-func (s *session) connect(w http.ResponseWriter, r *http.Request) {
-	up := websocket.Upgrader{CheckOrigin: sameOrigin, HandshakeTimeout: 5 * time.Second, EnableCompression: false}
+func (s *session) connect(w http.ResponseWriter, r *http.Request, guard *pageGuard) {
+	site := pageSite(r)
+	up := websocket.Upgrader{CheckOrigin: func(req *http.Request) bool { return pageMatches(req, site) }, HandshakeTimeout: 5 * time.Second, EnableCompression: false}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer ws.Close()
+	// Authenticate the first frame before sending output, replaying history or
+	// replacing an existing peer. The proof must never appear in a URL or log.
+	ws.SetReadLimit(512)
+	_ = ws.SetReadDeadline(time.Now().Add(8 * time.Second))
+	var hello struct{ Type, CSRF string }
+	kind, data, err := ws.ReadMessage()
+	if err != nil || kind != websocket.TextMessage || json.Unmarshal(data, &hello) != nil || hello.Type != "authorize" || !guard.valid(s.uid, site, hello.CSRF, time.Now()) {
+		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1008, "Page verification required"), time.Now().Add(time.Second))
+		return
+	}
+	_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"ready"}`)); err != nil {
+		return
+	}
 	ws.SetReadLimit(32768)
 	_ = ws.SetReadDeadline(time.Now().Add(80 * time.Second))
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(80 * time.Second)) })

@@ -31,7 +31,11 @@ func TestGateway(t *testing.T) {
 		{"/api/workspaces", "POST", `{"name":"one"}`, "true", "https://nas.test", 201},
 		{"/api/session", "POST", `{"mode":"codex","workspace":"one"}`, "true", "https://nas.test", 409},
 	} {
-		r := httptest.NewRequest(test.method, "https://nas.test"+prefix+test.path, strings.NewReader(test.body))
+		body := test.body
+		if test.method == "POST" {
+			body = actionBody(t, "https://nas.test", a.guard.token("1000", "https://nas.test", pageSlot(time.Now())), test.body)
+		}
+		r := httptest.NewRequest(test.method, "https://nas.test"+prefix+test.path, strings.NewReader(body))
 		r.Header.Set("X-Trim-Isadmin", test.admin)
 		r.Header.Set("X-Trim-Userid", "1000")
 		r.Header.Set("X-Codex-Request", "1")
@@ -57,18 +61,40 @@ func TestPTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.stop()
-	server := httptest.NewServer(&console{ctx: context.Background(), current: s})
+	a := &console{ctx: context.Background(), current: s}
+	server := httptest.NewServer(a)
 	defer server.Close()
+	const site = "https://nas.test:5667"
 	h := http.Header{}
-	h.Set("Origin", server.URL)
+	h.Set("Origin", site)
 	h.Set("X-Trim-Userid", "1000")
 	h.Set("X-Trim-Isadmin", "true")
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+prefix+"/ws?id="+s.info.ID, h)
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + prefix + "/ws?id=" + s.info.ID + "&site=" + site
+	ws, _, err := websocket.DefaultDialer.Dial(wsURL, h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ws.Close()
 	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err = ws.WriteJSON(map[string]string{"type": "authorize", "csrf": a.guard.token("1000", site, pageSlot(time.Now()))}); err != nil {
+		t.Fatal(err)
+	}
+	if kind, b, err := ws.ReadMessage(); err != nil || kind != websocket.TextMessage || string(b) != `{"type":"ready"}` {
+		t.Fatal("PTY verification failed")
+	}
+	// An unverified connection must not replace this peer or see any history.
+	other, _, err := websocket.DefaultDialer.Dial(wsURL, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if err = other.WriteJSON(map[string]string{"type": "authorize", "csrf": "invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = other.ReadMessage(); !websocket.IsCloseError(err, 1008) {
+		t.Fatal("unverified terminal should close without output")
+	}
 	if err = ws.WriteJSON(map[string]any{"type": "resize", "cols": 90, "rows": 30}); err != nil {
 		t.Fatal(err)
 	}
