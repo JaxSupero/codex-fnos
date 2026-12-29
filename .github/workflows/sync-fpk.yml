@@ -1,0 +1,62 @@
+name: Sync fnOS FPK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'backend/**'
+      - 'cmd/**'
+      - 'config/**'
+      - 'wizard/**'
+      - 'manifest'
+      - 'LICENSE'
+      - 'build.sh'
+      - 'prepare.py'
+      - 'make-icons.py'
+      - 'tools/sync-fpk.py'
+      - '.github/workflows/sync-fpk.yml'
+
+permissions: {}
+
+jobs:
+  sync:
+    if: github.repository == 'JaxSupero/codex-fnos' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.1'
+          cache: false
+      - name: Restore and verify pinned dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 prepare.py || python3 prepare.py
+          curl --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 -fsSL \
+            https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64 -o "$RUNNER_TEMP/fnpack"
+          echo "1464d6aa9b995ebecb263c5ec60f0f4a7cbf45e0ce887836755fd65abd647d1e  $RUNNER_TEMP/fnpack" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/fnpack"
+      - name: Test and build native x86_64 FPK
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: '-buildvcs=false'
+          GOPROXY: 'off'
+        run: |
+          set -euo pipefail
+          (cd backend && go test -trimpath -mod=vendor -count=1 -timeout 90s .)
+          mkdir -p "$RUNNER_TEMP/fpk"
+          cd "$RUNNER_TEMP/fpk"
+          FNPACK="$RUNNER_TEMP/fnpack" sh "$GITHUB_WORKSPACE/build.sh" --nosign
+      - name: Save FPK and SHA-256 in an unpublished draft and verify both
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/sync-fpk.py "$RUNNER_TEMP/fpk/codex-nas.fpk"

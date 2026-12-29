@@ -34,6 +34,14 @@ fnOS 桌面 → /app/codex-nas → app.sock → Go 控制台
 - 包不申请 NAS 共享目录授权；此版使用应用私有工作区。无通用 Web shell、插件市场、多版本切换、授权目录选择器或 dsh Web 反代。日志是内存中的应用操作事件；终端输出不会写入控制台日志。飞牛卸载或清理应用数据前，应先自行备份需要保留的工作区。
 - 运行时、工作区与登录凭据在 `${TRIM_PKGVAR}/console-data/`，CLI 使用自己的文件凭据存储，不继承 `TRIM_API_TOKEN`。不要分享 `home/.codex`、终端输出或设备验证码。场景受 NAS 联网、应用用户 ACL、Codex 账户策略和内核能力影响。
 
+## GitHub 自动同步 FPK
+
+`main` 分支上影响应用或打包的文件发生变更时，[Sync fnOS FPK](https://github.com/JaxSupero/codex-fnos/actions/workflows/sync-fpk.yml) 会测试并生成 x86_64 调试包。也可以在该页面选 `main` → **Run workflow**。仅修改 README 不会触发打包。
+
+- 用有写权限的账号打开 [Releases](https://github.com/JaxSupero/codex-fnos/releases)，查找对应版本和运行编号的 **Draft**。每次构建单独保留，不覆盖历史包。未签名包只用于本地调试，不要将草稿公开。
+- 下载 `.fpk` 与 `SHA256SUMS.txt`，在同一目录运行 `sha256sum -c SHA256SUMS.txt`。工作流只有在 GitHub 返回的两份附件大小和 SHA-256 都匹配时才报告成功。
+- 这是 GitHub 根据提交独立生成的安装包，不监听个人电脑的文件夹。本地重新打包的时间戳可能不同，应使用同一份草稿里的校验文件。正式签名发布仍使用独立的 [Signed fnOS release](https://github.com/JaxSupero/codex-fnos/actions/workflows/signed-release.yml) 流程。
+
 ## 构建与测试
 
 在 Linux x86_64 上准备 Git、Python 3.9+（仅标准库）、Go 1.23+ 和 [fnpack 1.3.3](https://static2.fnnas.com/fnpack/fnpack-1.3.3-linux-amd64)，将工具放入 `PATH`。首次克隆后，**先运行 `python3 prepare.py`**，再测试或打包。
